@@ -1,4 +1,4 @@
-/* Penny Run v21 — Home Depot penny candidates + deep clearance at Paul's stores, plus his own penny leads.
+/* Penny Run v22 — Home Depot penny candidates + deep clearance at Paul's stores, plus his own penny leads.
    Pennies never show online: only the register shows $0.01. No build step, no server. */
 (() => {
   const $ = (s, el = document) => el.querySelector(s);
