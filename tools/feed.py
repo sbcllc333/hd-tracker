@@ -455,7 +455,7 @@ def update(feed: dict, cfg: dict, stores: list[dict], day: str, call=apify, slee
     if used is not None and days_left:
         allowance = max(per_store, (budget - used) / days_left)
     targets = [x for x in stores if x["id"] in only] if only else pick_stores(feed, stores, int(s["stores_per_day"]))
-    notes, ok, spent = [], True, 0.0
+    notes, ok, spent, failed = [], True, 0.0, []
     for store in targets:
         if used is not None and used + per_store > budget:
             renews = (feed.get("credit") or {}).get("renews")
@@ -480,15 +480,27 @@ def update(feed: dict, cfg: dict, stores: list[dict], day: str, call=apify, slee
                                 "note": line, "source": "Apify"})
             print(f"  {store['name']}: {line}")
         except Exception as e:  # noqa: BLE001
-            ok = False
             msg = str(e)[:160]
-            feed["log"].append({"date": day, "store": store.get("short") or store["name"], "items": 0,
+            short = store.get("short") or store["name"]
+            last = (feed.get("scans") or {}).get(store["id"]) or {}
+            last_day = last.get("date") or ""
+            feed["log"].append({"date": day, "store": short, "items": 0,
                                 "note": "Scan failed: " + msg, "source": "Apify"})
-            notes.append(f"{store.get('short') or store['name']} scan failed today; showing its last scan.")
-            print(f"  {store['name']}: scan failed: {msg}")
+            if last_day == day:
+                notes.append(f"{short}: a later retry failed; keeping today's scan.")
+                print(f"  {store['name']}: retry failed ({msg}); keeping today's scan")
+            else:
+                ok = False
+                when = f" (last scan {last_day})" if last_day else ""
+                notes.append(f"{short} scan failed today; showing its last scan{when}.")
+                failed.append({"id": store["id"], "short": short, "last_scan": last_day or None, "reason": msg})
+                print(f"  {store['name']}: scan failed: {msg}")
     if feed.get("credit") is not None and used is not None:
         feed["credit"]["used"] = round(used, 3)
-    return {"ok": ok, "note": " ".join(notes)}
+    out = {"ok": ok, "note": " ".join(notes)}
+    if failed:
+        out["failed"] = failed
+    return out
 
 
 # ---------- output ----------

@@ -6,6 +6,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import spotted as Sp
+import feed as F
 
 FIX = Path(__file__).parent / "testdata" / "spotted_fixture.html"
 
@@ -80,6 +81,11 @@ class ParseTests(unittest.TestCase):
         beach = by[("Ring Wired Video Doorbell with Chime (2nd Gen)", "6974")]
         self.assertEqual(beach["reported_price"], 7.0)
         self.assertFalse(any(x["store_id"] == "0275" for x in self.leads))
+        # Department chips filter community leads by group, so every lead must have one.
+        self.assertTrue(all(x.get("group") for x in self.leads))
+        self.assertEqual(ry["group"], F.dept_group("", ry["name"]))
+        self.assertEqual(beach["group"], "Electrical")
+        self.assertEqual(by[("John Deere 48 in. 3-in-1 Mower Blade for Lawn Mowers", "6346")]["group"], "Garden")
 
     def test_item_with_no_store_is_dropped(self):
         html = '''<article class="pc-card pc-item"><h3 class="pc-item-name">No Store Item</h3>

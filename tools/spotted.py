@@ -12,6 +12,8 @@ import time
 import urllib.request
 from html.parser import HTMLParser
 
+from feed import dept_group
+
 PAGES = (
     "https://www.spottedflips.com/penny/fl/jacksonville",
     "https://www.spottedflips.com/penny/fl/lake-city",
@@ -174,6 +176,7 @@ def parse_page(html: str, fetched_on: str, store_names: dict[str, str] | None = 
                 "upc": "",
                 "stores": [sid],
                 "store_id": sid,
+                "group": dept_group("", it["name"] or ""),
                 "source": "community",
                 "reported_price": it.get("price"),
                 "was": it.get("was"),

@@ -154,6 +154,11 @@ def normalize_lead(raw: dict, default_source: str = "community") -> dict:
         lead["pct"] = raw["pct"]
     if raw.get("qty") is not None:
         lead["qty"] = raw["qty"]
+    if raw.get("group"):
+        lead["group"] = str(raw["group"])
+    else:
+        import feed as feedmod
+        lead["group"] = feedmod.dept_group("", name)
     return lead
 
 
@@ -348,9 +353,10 @@ def build_output(book: dict, cfg: dict | None = None, feed: dict | None = None,
     feed_meta["data_date"] = max(scans) if scans else None
     feed_meta["oldest_scan"] = min(scans) if scans else None
     feed_meta["status"] = feed_status or (fd.get("last_status") or {"ok": True, "note": ""})
-    status = {"ok": True, "note": ""}
-    if feed_meta["status"].get("note"):
-        status = {"ok": bool(feed_meta["status"].get("ok", True)), "note": feed_meta["status"]["note"]}
+    src = feed_meta["status"] or {"ok": True, "note": ""}
+    status = {"ok": bool(src.get("ok", True)), "note": src.get("note") or ""}
+    if src.get("failed"):
+        status["failed"] = src["failed"]
     log = [l for l in (fd.get("log") or [])][-20:]
     return {
         "app": "Penny Run",

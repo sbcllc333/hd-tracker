@@ -1,4 +1,4 @@
-/* Penny Run v23 — Home Depot penny candidates + deep clearance at Paul's stores, plus his own penny leads.
+/* Penny Run v24 — Home Depot penny candidates + deep clearance at Paul's stores, plus his own penny leads.
    Pennies never show online: only the register shows $0.01. No build step, no server. */
 (() => {
   const $ = (s, el = document) => el.querySelector(s);
@@ -50,7 +50,8 @@
       id: i.id, sku: i.sku || '', upc: i.upc || '', name: i.name || i.title || '',
       stores: i.stores || (i.store_id ? [i.store_id] : []), source: i.source || 'community',
       reported_price: i.reported_price != null ? i.reported_price : i.price, reported_at: i.reported_at || i.first_seen || '',
-      confirmed_at_register: !!i.confirmed_at_register, notes: i.notes || '', retailer: 'homedepot', local: !!i.local
+      confirmed_at_register: !!i.confirmed_at_register, notes: i.notes || '', retailer: 'homedepot', local: !!i.local,
+      group: i.group || 'Other'
     };
   }
   function book() {
@@ -132,7 +133,7 @@
       const trips = tripsFor(b, l.id);
       return { ...l, kind: 'lead', title: l.name || l.sku || l.upc || 'Untitled find', price: l.reported_price, trips,
         confirmed: l.confirmed_at_register || rang(trips), store_id: (l.stores || [])[0] || '' };
-    }).filter(l => (S.store === 'all' || !(l.stores || []).length || l.stores.includes(S.store)) && (!q || textOf(l).includes(q)))
+    }).filter(l => (S.store === 'all' || !(l.stores || []).length || l.stores.includes(S.store)) && (S.group === 'all' || (l.group || 'Other') === S.group) && (!q || textOf(l).includes(q)))
       .sort((a, b) => (b.confirmed - a.confirmed) || (b.reported_at || '').localeCompare(a.reported_at || ''));
   }
   const findItem = id => {
@@ -145,7 +146,30 @@
   function scanInfo() {
     const f = S.data.feed || {}, per = f.stores || {};
     const dates = Object.values(per).map(x => x.last_scan).filter(Boolean).sort();
-    return { oldest: dates[0] || null, newest: dates[dates.length - 1] || null, per, unscanned: stores().filter(s => !(per[s.id] || {}).last_scan) };
+    const day = today();
+    const behind = stores().filter(s => {
+      const last = (per[s.id] || {}).last_scan;
+      return !last || last.slice(0, 10) < day;
+    }).map(s => ({ id: s.id, short: s.short, last_scan: (per[s.id] || {}).last_scan || null }));
+    const staleStores = behind.filter(s => s.last_scan && daysAgo(s.last_scan) >= CFG.staleDays);
+    const todayN = stores().filter(s => ((per[s.id] || {}).last_scan || '').slice(0, 10) === day).length;
+    return {
+      oldest: dates[0] || null, newest: dates[dates.length - 1] || null, per,
+      unscanned: stores().filter(s => !(per[s.id] || {}).last_scan),
+      staleStores, behind, todayN, n: stores().length
+    };
+  }
+  function failedStores() {
+    const si = scanInfo();
+    const named = (S.data.status && S.data.status.failed) || [];
+    if (named.length) return named.map(s => ({ ...s, reason: s.reason || 'failed today' }));
+    const note = (S.data.status && S.data.status.note) || '';
+    if (si.todayN === 0) return [];
+    return si.behind.filter(s => s.last_scan).map(s => {
+      const escaped = s.short.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const hit = new RegExp(escaped + ' scan failed', 'i').test(note);
+      return { ...s, reason: hit ? 'failed today' : '' };
+    });
   }
 
   // ---------- rendering ----------
@@ -172,20 +196,44 @@
   function header() {
     const d = S.data, si = scanInfo();
     const up = $('#updated');
-    if (si.oldest) {
-      const age = daysAgo(si.oldest);
-      up.textContent = 'Store scans: ' + niceDate(si.oldest) + ' (' + (age === 0 ? 'today' : age + ' day' + (age === 1 ? '' : 's') + ' old') + ')';
+    if (!si.newest) {
+      up.textContent = 'No store scans yet';
+      up.classList.remove('stale');
+    } else if (si.todayN === si.n) {
+      up.textContent = 'Store scans: today';
+      up.classList.remove('stale');
+    } else if (si.todayN > 0) {
+      up.textContent = 'Store scans: ' + si.todayN + ' of ' + si.n + ' today';
+      up.classList.toggle('stale', si.staleStores.length > 0);
+    } else {
+      const age = daysAgo(si.newest);
+      up.textContent = 'Store scans: ' + niceDate(si.newest) + ' (' + (age === 0 ? 'today' : age + ' day' + (age === 1 ? '' : 's') + ' old') + ')';
       up.classList.toggle('stale', age >= CFG.staleDays);
-    } else { up.textContent = 'No store scans yet'; }
+    }
     const b = $('#banner');
     let msg = '';
-    const scanAsOf = si.oldest || si.newest;
     if (S.offline) msg = 'Offline. Showing what this phone saved on ' + niceDate(d.generated_at) + '.';
-    else if (d.status && d.status.ok === false) msg = 'Feed paused, last store scan ' + niceDate(scanAsOf) + '. Every price shows its date.';
+    else if (si.todayN === 0 && d.status && d.status.ok === false) {
+      msg = (d.status.note && !/showing its last scan/i.test(d.status.note))
+        ? d.status.note
+        : ('Feed paused. Last successful scan ' + (si.newest ? niceDate(si.newest) : 'is unknown') + '. Every price shows its date.');
+    } else {
+      const fails = failedStores();
+      if (fails.length) {
+        msg = fails.map(s => {
+          const when = s.last_scan ? 'last scan ' + niceDate(s.last_scan) : 'not scanned yet';
+          const failedToday = s.reason === 'failed today' || /fail/i.test(s.reason || '');
+          return s.short + ': ' + when + (failedToday ? ', failed today' : '');
+        }).join('. ') + '. Every price shows its date.';
+      }
+    }
     b.textContent = msg; b.hidden = !msg;
     const ss = stores();
-    $('#stores').innerHTML = [{ id: 'all', short: 'All ' + ss.length + ' stores' }, ...ss].map(s =>
-      `<button class="chip ${S.store === s.id ? 'on' : ''}" data-store="${esc(s.id)}">${esc(s.short)}</button>`).join('');
+    $('#stores').innerHTML = [{ id: 'all', short: 'All ' + ss.length + ' stores' }, ...ss].map(s => {
+      const last = s.id === 'all' ? '' : ((si.per[s.id] || {}).last_scan || '');
+      const stale = s.id !== 'all' && last && daysAgo(last) >= CFG.staleDays;
+      return `<button class="chip ${S.store === s.id ? 'on' : ''}${stale ? ' stale' : ''}" data-store="${esc(s.id)}"${stale ? ` title="${esc(s.short)}: last scan ${niceDate(last)}"` : ''}>${esc(s.short)}</button>`;
+    }).join('');
     const ids = new Set(deals().map(x => x.id).concat(book().leads.map(l => l.id)));
     const n = Object.keys(S.run).filter(id => ids.has(id)).length, rc = $('#runcount');
     rc.hidden = !n; rc.textContent = n;
@@ -272,7 +320,7 @@
     const lateG = all.filter(g => g.stage === 'late');
     const rest = all.filter(g => g.stage === '' || g.stage === 'weak');
     const si = scanInfo();
-    const paused = !!(S.data.status && S.data.status.ok === false);
+    const paused = si.todayN === 0 && !!(S.data.status && S.data.status.ok === false);
     const confN = conf.length + confLeads.length;
     let h = `<p class="notice"><b>Pennies only show at the register.</b> Home Depot never posts $0.01 online, so these are candidates. The store may refuse; be polite.</p>`;
     h += filtersUI();
@@ -356,6 +404,12 @@
     header();
     $('#addfind').hidden = S.tab === 'run';
     view.innerHTML = ({ today: todayView, browse, run: runList, history })[S.tab]();
+    requestAnimationFrame(() => {
+      document.querySelectorAll('#stores, .chips.row').forEach(row => {
+        const on = row.querySelector('.chip.on');
+        if (on) on.scrollIntoView({ inline: 'nearest', block: 'nearest', behavior: 'instant' });
+      });
+    });
   }
 
   // ---------- sheets ----------
@@ -412,7 +466,12 @@
   function openSettings() {
     const si = scanInfo(), f = S.data.feed || {}, cr = f.credit || {}, plan = f.plan || {};
     const opts = [{ id: 'all', name: 'All stores' }, ...stores()].map(s => `<option value="${esc(s.id)}" ${CFG.defStore === s.id ? 'selected' : ''}>${esc(s.name)}</option>`).join('');
-    const rows = stores().map(s => { const p = si.per[s.id] || {}; return `<div><span>${esc(s.short)}</span><span>${p.last_scan ? niceDate(p.last_scan) + ' · ' + daysAgo(p.last_scan) + 'd · ' + (p.count || 0) + ' items' : 'not scanned yet'}</span></div>`; }).join('');
+    const rows = stores().map(s => {
+      const p = si.per[s.id] || {};
+      const fail = failedStores().some(x => x.id === s.id);
+      const extra = fail ? ' · failed today' : (p.last_scan && daysAgo(p.last_scan) >= CFG.staleDays ? ' · stale' : '');
+      return `<div><span>${esc(s.short)}</span><span>${p.last_scan ? niceDate(p.last_scan) + ' · ' + daysAgo(p.last_scan) + 'd · ' + (p.count || 0) + ' items' + extra : 'not scanned yet'}</span></div>`;
+    }).join('');
     showSheet(`<h2>Settings</h2>
       <div class="sec"><h2>Late clearance rule</h2><span id="latecount">${groups(deals().filter(late)).length} items</span></div>
       <div class="field"><label for="set-pct">Min % off</label><input id="set-pct" type="number" inputmode="numeric" min="50" max="99" value="${CFG.minPct}"></div>
@@ -424,7 +483,7 @@
       <div class="setrow"><span>Light theme</span><button class="switch" id="set-light" role="switch" aria-checked="${!!CFG.light}"><i></i></button></div>
       <div class="sec"><h2>Data status</h2></div>
       <div class="hist">${rows}
-        <div><span>Feed</span><span>${S.data.status && S.data.status.ok === false ? 'Paused' : 'On'}</span></div>
+        <div><span>Feed</span><span>${si.todayN === si.n ? 'On' : (si.todayN ? (si.todayN + ' of ' + si.n + ' stores scanned today') : (S.data.status && S.data.status.ok === false ? 'Paused' : 'On'))}</span></div>
         ${settingsNote(S.data.status && S.data.status.note, cr)}
         ${plan.per_pass_usd != null ? `<div><span>Cost plan</span><span>${esc(costPlanLine(plan))}</span></div>` : ''}
         ${cr.cap != null ? `<div><span>Included usage</span><span>$${Number(cr.cap).toFixed(2)} from the last limits check</span></div>` : ''}
@@ -443,7 +502,16 @@
     return `${plan.stores_per_day} stores/day x $${n(plan.cap_per_scan)} cap = $${n(plan.per_pass_usd)} worst case per pass, about $${n(plan.typical_usd)}/mo typical vs an $${n(plan.budget_usd)} budget`;
   }
   function settingsNote(note, cr) {
-    const raw = note || '';
+    let raw = note || '';
+    const day = today();
+    const si = scanInfo();
+    stores().forEach(s => {
+      const last = ((si.per[s.id] || {}).last_scan || '').slice(0, 10);
+      if (last === day) {
+        const escName = s.short.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        raw = raw.replace(new RegExp(escName + '( scan failed today; showing its last scan\\.?|: a later retry failed; keeping today\'s scan\\.?)', 'gi'), '').replace(/\s+/g, ' ').trim();
+      }
+    });
     const usedUp = /apify credit|scan budget/i.test(raw);
     const included = cr && cr.cap != null ? ` Included usage $${Number(cr.cap).toFixed(2)}.` : '';
     if (usedUp) return `<div><span>Scan credit</span><span>Scan budget is used up; scans resume when it ${renewsText(cr)}.${included}</span></div>`;

@@ -255,6 +255,43 @@ class UpdateTests(unittest.TestCase):
         self.assertFalse(st["ok"])
         self.assertIn("6346:1", fd["items"])
         self.assertEqual(fd["scans"]["6346"]["date"], "2026-11-20")
+        self.assertFalse(st["ok"])
+        self.assertEqual(st["failed"][0]["id"], "6346")
+        self.assertEqual(st["failed"][0]["last_scan"], "2026-11-20")
+        self.assertIn("showing its last scan", st["note"])
+
+    def test_same_day_retry_abort_does_not_mark_store_failed(self):
+        fd = F.empty_feed()
+        F.merge_scan(fd, "6346", [F.parse_row(row("1", 1.0, 10.0, store="6346"), "6346")], "2026-11-28", "t")
+        fake = FakeApify({}, fail=True)
+        st = F.update(fd, CFG, STORES, "2026-11-28", call=fake, token="t", only=["6346"])
+        self.assertEqual(fd["scans"]["6346"]["date"], "2026-11-28")
+        self.assertIn("6346:1", fd["items"])
+        self.assertTrue(st["ok"], st)
+        self.assertNotIn("failed", st)
+        self.assertIn("keeping today's scan", st["note"])
+        self.assertNotIn("showing its last scan", st["note"])
+
+    def test_mixed_fail_only_lists_stores_without_today_scan(self):
+        fd = F.empty_feed()
+        F.merge_scan(fd, "6346", [F.parse_row(row("1", 1.0, 10.0, store="6346"), "6346")], "2026-11-28", "t")
+        F.merge_scan(fd, "0275", [F.parse_row(row("2", 1.0, 10.0, store="0275"), "0275")], "2026-11-17", "t")
+        class FailSome(FakeApify):
+            def __call__(self, method, path, params=None, body=None):
+                if method == "POST" and body and body.get("storeIds") == ["0275"]:
+                    self.calls.append((method, path, params, body))
+                    raise RuntimeError("Apify run ended as ABORTING")
+                return super().__call__(method, path, params, body)
+        fake = FailSome({}, fail=True)
+        # 6346 would also "fail" if targeted; call them separately to mimic a later retry + Oakleaf abort
+        st1 = F.update(fd, CFG, STORES, "2026-11-28", call=fake, token="t", only=["6346"])
+        st2 = F.update(fd, CFG, STORES, "2026-11-28", call=FailSome({}, fail=True), token="t", only=["0275"])
+        self.assertTrue(st1["ok"])
+        self.assertFalse(st2["ok"])
+        self.assertEqual([f["id"] for f in st2["failed"]], ["0275"])
+        self.assertEqual(st2["failed"][0]["last_scan"], "2026-11-17")
+        self.assertIn("Orange Park scan failed today", st2["note"])
+        self.assertNotIn("showing its last scan", st1["note"] if st1["note"] else "x" )
 
 
 class BudgetTests(unittest.TestCase):
