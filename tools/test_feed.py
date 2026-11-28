@@ -148,11 +148,25 @@ class LedgerTests(unittest.TestCase):
         self.assertEqual(next(d for d in deals if d["store_id"] == "6346")["age"], 16)
         self.assertEqual(meta["stores"]["6346"]["count"], 1)
 
-    def test_cost_plan_fits_free_credit(self):
+    def test_cost_plan_uses_configured_budget(self):
         cfg = json.loads((Path(__file__).resolve().parents[1] / "config.json").read_text())
         plan = F.cost_plan(cfg, L.active_stores(cfg))
+        self.assertEqual(plan["stores_per_day"], 8)
+        self.assertEqual(plan["cap_per_scan"], 0.1)
+        self.assertEqual(plan["budget_usd"], 18.0)
+        self.assertEqual(plan["per_pass_usd"], 0.8)
+        self.assertEqual(plan["typical_usd"], 17.6)
+        self.assertIsNone(plan["included_usd"])
+        self.assertNotIn("free_credit_usd", plan)
         self.assertTrue(plan["fits"], plan)
-        self.assertLessEqual(plan["every_n_days"], 4)
+        self.assertEqual(plan["every_n_days"], 1.0)
+        line = F.cost_plan_line(plan)
+        self.assertEqual(line, "8 stores/day x $0.10 cap = $0.80 worst case per pass, about $17.60/mo typical vs an $18.00 budget")
+        self.assertNotIn("$5", line)
+        self.assertNotIn("4.50", line)
+        shown = F.cost_plan(cfg, L.active_stores(cfg), credit={"cap": 19, "used": 0})
+        self.assertEqual(shown["included_usd"], 19.0)
+        self.assertEqual(shown["budget_usd"], 18.0)
 
     def test_seed_from_old_ledger(self):
         tmp = Path(tempfile.mkdtemp()) / "ledger.json"
@@ -198,8 +212,9 @@ class UpdateTests(unittest.TestCase):
     def test_scans_oldest_stores_and_falls_back_to_keywords(self):
         fd = F.empty_feed()
         fd["scans"]["0275"] = {"date": "2026-11-22"}
-        fake = FakeApify({"category": [], "keywords": [row("5", 0.5, 20.0), row("6", 9.0, 10.0)]})
-        st = F.update(fd, CFG, STORES, "2026-11-23", call=fake, sleep=lambda s: None, token="t")
+        cfg = dict(CFG, feed={"stores_per_day": 2, "max_cost_per_store_usd": 0.2, "monthly_budget_usd": 18})
+        fake = FakeApify({"category": [], "keywords": [row("5", 0.5, 20.0), row("6", 9.0, 10.0)]}, cap=19)
+        st = F.update(fd, cfg, STORES, "2026-11-23", call=fake, sleep=lambda s: None, token="t")
         self.assertTrue(st["ok"], st)
         posted = [(c[3]["storeIds"][0], "categoryUrls" in c[3]) for c in fake.calls if c[0] == "POST"]
         # never-scanned stores first (6346, 6864), category pass then keyword pass each
@@ -213,11 +228,24 @@ class UpdateTests(unittest.TestCase):
 
     def test_stops_at_budget(self):
         fd = F.empty_feed()
-        fake = FakeApify({"category": [row("5", 0.5, 20.0)]}, used=4.45)
+        # Included usage $5, so the stop is $0.30 under that cap, not a hard-coded $4.50.
+        fake = FakeApify({"category": [row("5", 0.5, 20.0)]}, used=4.65, cap=5)
         st = F.update(fd, CFG, STORES, "2026-11-23", call=fake, token="t")
         self.assertFalse(st["ok"])
-        self.assertIn("credit", st["note"])
+        self.assertIn("budget", st["note"].lower())
+        self.assertIn("Included usage $5.00", st["note"])
+        self.assertNotIn("4.50", st["note"])
         self.assertFalse([c for c in fake.calls if c[0] == "POST"])
+
+    def test_configured_budget_allows_scans_under_included_usage(self):
+        fd = F.empty_feed()
+        cfg = dict(CFG, feed={"monthly_budget_usd": 18, "max_cost_per_store_usd": 0.1, "stores_per_day": 8})
+        fake = FakeApify({"category": [row("5", 0.5, 20.0)]}, used=5.0, cap=19, end_at="2026-12-28T00:00:00Z")
+        st = F.update(fd, cfg, STORES, "2026-11-28", call=fake, sleep=lambda s: None, token="t", only=["6346"])
+        self.assertTrue(st["ok"], st)
+        self.assertTrue([c for c in fake.calls if c[0] == "POST"])
+        self.assertEqual(fd["credit"]["cap"], 19.0)
+        self.assertEqual(fd["credit"]["renews"], "2026-12-28")
 
     def test_failed_run_keeps_last_scan(self):
         fd = F.empty_feed()
@@ -239,8 +267,8 @@ class BudgetTests(unittest.TestCase):
 
     def test_daily_allowance_spreads_credit(self):
         fd = F.empty_feed()
-        cfg = dict(CFG, feed={"stores_per_day": 3, "max_cost_per_store_usd": 0.2})
-        # $4.30 used, budget $4.50, 8 days left: only one store today
+        cfg = dict(CFG, feed={"stores_per_day": 3, "max_cost_per_store_usd": 0.2, "monthly_budget_usd": 4.5})
+        # $4.20 used, fixture budget $4.50, 8 days left: only one store today
         fake = FakeApify({"category": [row("5", 0.5, 20.0)]}, used=4.2, end_at="2026-12-01T00:00:00Z")
         F.update(fd, cfg, STORES, "2026-11-23", call=fake, sleep=lambda s: None, token="t")
         self.assertEqual(len([c for c in fake.calls if c[0] == "POST"]), 1)

@@ -4,9 +4,9 @@
     "source": "apify",
     "min_pct": 50,
     "max_age_days": 7,
-    "stores_per_day": 2,
-    "monthly_budget_usd": 4.5,
-    "max_cost_per_store_usd": 0.07,
+    "stores_per_day": 8,
+    "monthly_budget_usd": 18.0,
+    "max_cost_per_store_usd": 0.1,
     "category_urls": [
       "https://www.homedepot.com/b/N-5yc1vZbwo6v"
     ],

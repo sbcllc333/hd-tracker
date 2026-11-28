@@ -8,10 +8,10 @@ feed uses the same source that produced the old app's 50-99% off items: the
 Home Depot's own store-level data: clearance price, was price, % off, store SKU,
 UPC and units on the shelf for one store.
 
-Cost: Apify's Free plan gives $5 of credit every month with no card. When it is
-used up, runs stop until next month instead of billing. This module also checks
-the month's usage first and stops at config feed.monthly_budget_usd (default
-$4.50), and every run has a hard maxTotalChargeUsd cap.
+Cost: each run is capped at feed.max_cost_per_store_usd. The month stops at
+feed.monthly_budget_usd. /users/me/limits supplies the plan's included usage
+(maxMonthlyUsageUsd); when that cap is lower than the configured budget, scans
+stop $0.30 under it so a paid overage does not start.
 
 No APIFY_TOKEN secret, or the credit is used up: nothing is fetched, and the app
 keeps showing the last real scan with its date. Nothing is ever made up.
@@ -45,9 +45,9 @@ DEFAULTS = {
     "actor": "s_actors~home-depot-scraper",
     "min_pct": 50,
     "max_age_days": 14,
-    "stores_per_day": 2,
-    "monthly_budget_usd": 4.5,
-    "max_cost_per_store_usd": 0.2,
+    "stores_per_day": 8,
+    "monthly_budget_usd": 18.0,
+    "max_cost_per_store_usd": 0.1,
     # Home Depot's "In-Store Clearance" refinement (all departments). Cheap: only
     # clearance items are paged through. If it comes back empty, the keywords
     # below are scanned instead (the old app's proven setup).
@@ -459,9 +459,10 @@ def update(feed: dict, cfg: dict, stores: list[dict], day: str, call=apify, slee
     for store in targets:
         if used is not None and used + per_store > budget:
             renews = (feed.get("credit") or {}).get("renews")
-            notes.append("This month's free Apify credit is used up"
+            included = f" Included usage ${float(cap):.2f}." if cap is not None else ""
+            notes.append(f"Scan budget ${budget:.2f} is used up"
                          + (f" (renews {renews})" if renews else "")
-                         + ", so store prices are from each store's last scan. The community penny list still updates daily.")
+                         + f".{included} Store prices stay on each store's last scan.")
             ok = False
             break
         if allowance is not None and not only and spent and spent + per_store > allowance:
@@ -536,15 +537,32 @@ def apply_penny(deals: list[dict]) -> None:
         d["stage"], d["penny_score"], d["why"] = penny_signals(d)
 
 
-def cost_plan(cfg: dict, stores: list[dict]) -> dict:
-    """The $0 math (Paul's rule 5): scans a month x hard cap per scan must stay under the free credit."""
+def cost_plan(cfg: dict, stores: list[dict], credit: dict | None = None) -> dict:
+    """Per-pass cap versus the configured monthly budget.
+
+    included_usd is maxMonthlyUsageUsd from the last /users/me/limits response,
+    when that response was saved on the feed. It is not a stand-in for the budget.
+    """
     s = settings(cfg)
     n = len([x for x in stores if x.get("retailer", "homedepot") == "homedepot"])
     per_day = int(s["stores_per_day"])
     scans = per_day * 30
     cap = float(s["max_cost_per_store_usd"])
-    worst = round(scans * cap, 2)
-    return {"stores": n, "scans_per_month": scans, "cap_per_scan": cap, "worst_case_usd": worst,
-            "budget_usd": float(s["monthly_budget_usd"]), "free_credit_usd": 5.0,
+    budget = float(s["monthly_budget_usd"])
+    per_pass = round(per_day * cap, 2)
+    passes = int(budget // per_pass) if per_pass else 0
+    typical = round(passes * per_pass, 2)
+    included = None
+    if credit and credit.get("cap") is not None:
+        included = float(credit["cap"])
+    return {"stores": n, "stores_per_day": per_day, "scans_per_month": scans, "cap_per_scan": cap,
+            "per_pass_usd": per_pass, "worst_case_usd": per_pass, "typical_usd": typical,
+            "budget_usd": budget, "included_usd": included,
             "every_n_days": round(n / per_day, 1) if per_day else None,
-            "fits": worst <= float(s["monthly_budget_usd"])}
+            "fits": bool(per_pass) and per_pass <= budget and typical <= budget}
+
+
+def cost_plan_line(plan: dict) -> str:
+    return (f"{int(plan['stores_per_day'])} stores/day x ${plan['cap_per_scan']:.2f} cap = "
+            f"${plan['per_pass_usd']:.2f} worst case per pass, about ${plan['typical_usd']:.2f}/mo typical "
+            f"vs an ${plan['budget_usd']:.2f} budget")

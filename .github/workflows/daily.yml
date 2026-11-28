@@ -36,7 +36,7 @@ jobs:
         run: python -m unittest discover -s tools -p "test_*.py"
       - name: Scan stores and build the app data
         env:
-          # Apify Free plan: $5 of credit a month, no card. The script stops at $4.50.
+          # Stops at config feed.monthly_budget_usd. Included usage is read from Apify /users/me/limits.
           APIFY_TOKEN: ${{ secrets.APIFY_TOKEN }}
           STORES: ${{ github.event.inputs.stores }}
         run: |

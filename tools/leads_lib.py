@@ -343,7 +343,7 @@ def build_output(book: dict, cfg: dict | None = None, feed: dict | None = None,
     fd = feed if feed is not None else feedmod.load_feed()
     deals, feed_meta = feedmod.deals_for_output(fd, cfg, stores, today())
     feedmod.apply_penny(deals)
-    feed_meta["plan"] = feedmod.cost_plan(cfg, stores)
+    feed_meta["plan"] = feedmod.cost_plan(cfg, stores, credit=feed_meta.get("credit"))
     scans = [v.get("last_scan") for v in feed_meta["stores"].values() if v.get("last_scan")]
     feed_meta["data_date"] = max(scans) if scans else None
     feed_meta["oldest_scan"] = min(scans) if scans else None

@@ -6,7 +6,7 @@
   python tracker.py --no-fetch      no scan, no network: only rebuild docs/data.json
 
 Deep-clearance items come from Home Depot store data via the Apify Home Depot
-actor on Apify's Free plan ($5 credit a month, no card); see tools/feed.py.
+actor. Monthly stop and per-store cap come from config.json; see tools/feed.py.
 Community and trip leads come from data/leads.json, as before.
 """
 
@@ -44,9 +44,7 @@ def main(argv=None):
             print("Spotted fetch skipped:", str(e)[:160])
     out = L.write_output(L.load_book(), feed=fd, feed_status=status, extra_leads=extra)
     plan = out["feed"]["plan"]
-    print(f"Cost plan: {plan['scans_per_month']} scans/month x ${plan['cap_per_scan']:.2f} cap = "
-          f"${plan['worst_case_usd']:.2f} worst case vs ${plan['budget_usd']:.2f} budget (free credit $5); "
-          f"each store about every {plan['every_n_days']} days")
+    print("Cost plan: " + F.cost_plan_line(plan))
     pc = out["penny_counts"]
     print(f"Penny signals: {pc['penny']} at $0.01, {pc['hidden']} dropped off clearance, {pc['late']} late clearance, "
           f"{pc['weak']} weak (0 in stock)")

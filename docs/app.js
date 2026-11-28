@@ -1,4 +1,4 @@
-/* Penny Run v22 — Home Depot penny candidates + deep clearance at Paul's stores, plus his own penny leads.
+/* Penny Run v23 — Home Depot penny candidates + deep clearance at Paul's stores, plus his own penny leads.
    Pennies never show online: only the register shows $0.01. No build step, no server. */
 (() => {
   const $ = (s, el = document) => el.querySelector(s);
@@ -426,7 +426,8 @@
       <div class="hist">${rows}
         <div><span>Feed</span><span>${S.data.status && S.data.status.ok === false ? 'Paused' : 'On'}</span></div>
         ${settingsNote(S.data.status && S.data.status.note, cr)}
-        ${plan.scans_per_month ? `<div><span>Cost plan</span><span>${plan.scans_per_month} scans/mo × $${plan.cap_per_scan.toFixed(2)} cap = $${plan.worst_case_usd.toFixed(2)} max (free credit $5). Each store about every ${plan.every_n_days} days.</span></div>` : ''}
+        ${plan.per_pass_usd != null ? `<div><span>Cost plan</span><span>${esc(costPlanLine(plan))}</span></div>` : ''}
+        ${cr.cap != null ? `<div><span>Included usage</span><span>$${Number(cr.cap).toFixed(2)} from the last limits check</span></div>` : ''}
         <div><span>Data built</span><span>${esc(niceDate(S.data.generated_at))}</span></div></div>
       <div class="sec"><h2>App</h2></div>
       <button class="btn out" id="shareapp">Share the app</button>
@@ -437,11 +438,19 @@
   function renewsText(cr) {
     return (cr && cr.renews) ? ('renews ' + niceDate(cr.renews)) : 'renews unknown';
   }
+  function costPlanLine(plan) {
+    const n = (v) => Number(v).toFixed(2);
+    return `${plan.stores_per_day} stores/day x $${n(plan.cap_per_scan)} cap = $${n(plan.per_pass_usd)} worst case per pass, about $${n(plan.typical_usd)}/mo typical vs an $${n(plan.budget_usd)} budget`;
+  }
   function settingsNote(note, cr) {
     const raw = note || '';
-    const usedUp = /apify credit/i.test(raw);
-    if (usedUp) return `<div><span>Scan credit</span><span>Free scan credit used up; scans resume when it ${renewsText(cr)}</span></div>`;
-    return `${raw ? `<div><span>Note</span><span>${esc(raw)}</span></div>` : ''}${cr && cr.used != null ? `<div><span>Scan credit</span><span>$${Number(cr.used).toFixed(2)} of $${Number(cr.cap || 5).toFixed(2)} used, ${renewsText(cr)}</span></div>` : ''}`;
+    const usedUp = /apify credit|scan budget/i.test(raw);
+    const included = cr && cr.cap != null ? ` Included usage $${Number(cr.cap).toFixed(2)}.` : '';
+    if (usedUp) return `<div><span>Scan credit</span><span>Scan budget is used up; scans resume when it ${renewsText(cr)}.${included}</span></div>`;
+    const spent = cr && cr.used != null
+      ? `<div><span>Scan credit</span><span>$${Number(cr.used).toFixed(2)} used${cr.cap != null ? ` of $${Number(cr.cap).toFixed(2)} included` : ''}, ${renewsText(cr)}</span></div>`
+      : '';
+    return `${raw ? `<div><span>Note</span><span>${esc(raw)}</span></div>` : ''}${spent}`;
   }
   function openGuide() {
     showSheet(`<h2>How to use Penny Run</h2><ol class="guide">
