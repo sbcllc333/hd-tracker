@@ -144,6 +144,16 @@ def normalize_lead(raw: dict, default_source: str = "community") -> dict:
         lead["retailer"] = raw["retailer"]
     if raw.get("preview"):
         lead["preview"] = True
+    if raw.get("tag"):
+        lead["tag"] = str(raw["tag"])
+    if raw.get("from_spotted"):
+        lead["from_spotted"] = True
+    if raw.get("was") is not None:
+        lead["was"] = raw["was"]
+    if raw.get("pct") is not None:
+        lead["pct"] = raw["pct"]
+    if raw.get("qty") is not None:
+        lead["qty"] = raw["qty"]
     return lead
 
 
@@ -312,13 +322,13 @@ def apply_trips(lead: dict, trips: list[dict]) -> dict:
 
 
 def build_output(book: dict, cfg: dict | None = None, feed: dict | None = None,
-                 feed_status: dict | None = None) -> dict:
+                 feed_status: dict | None = None, extra_leads: list[dict] | None = None) -> dict:
     cfg = cfg or load_config()
     stores = active_stores(cfg)
     ids = {s["id"] for s in stores}
     preferred = [s["id"] for s in stores]
     items = []
-    for raw in book["leads"]:
+    for raw in list(book["leads"]) + list(extra_leads or []):
         lead = normalize_lead(raw)
         if lead.get("retailer") == "walmart" and not walmart_enabled(cfg):
             continue
@@ -387,9 +397,9 @@ def item_sort(item: dict, preferred: list[str]) -> tuple:
 
 
 def write_output(book: dict | None = None, path: Path | None = None, feed: dict | None = None,
-                 feed_status: dict | None = None) -> dict:
+                 feed_status: dict | None = None, extra_leads: list[dict] | None = None) -> dict:
     book = book if book is not None else load_book()
-    out = build_output(book, feed=feed, feed_status=feed_status)
+    out = build_output(book, feed=feed, feed_status=feed_status, extra_leads=extra_leads)
     dest = path or OUT_PATH
     dest.parent.mkdir(parents=True, exist_ok=True)
     dest.write_text(json.dumps(out, separators=(",", ":"), ensure_ascii=False))

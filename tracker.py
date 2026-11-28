@@ -34,7 +34,15 @@ def main(argv=None):
         status = F.update(fd, cfg, stores, L.today(), only=only)
         fd["last_status"] = status
     F.save_feed(fd)
-    out = L.write_output(L.load_book(), feed=fd, feed_status=status)
+    extra = []
+    if "--no-fetch" not in argv:
+        try:
+            import spotted as Sp
+            extra = Sp.fetch_allowed(L.today(), stores)
+            print(f"Spotted: {len(extra)} Jacksonville/Lake City community leads")
+        except Exception as e:  # noqa: BLE001
+            print("Spotted fetch skipped:", str(e)[:160])
+    out = L.write_output(L.load_book(), feed=fd, feed_status=status, extra_leads=extra)
     plan = out["feed"]["plan"]
     print(f"Cost plan: {plan['scans_per_month']} scans/month x ${plan['cap_per_scan']:.2f} cap = "
           f"${plan['worst_case_usd']:.2f} worst case vs ${plan['budget_usd']:.2f} budget (free credit $5); "

@@ -216,7 +216,7 @@
     const t = [];
     if (i.kind === 'lead') {
       t.push(i.confirmed ? '<span class="tag ok">Confirmed 1¢</span>' : '<span class="tag lead">Lead · confirm at register</span>');
-      t.push(`<span class="tag plain">${i.source === 'my_trip' ? 'My trip' : 'Community'}</span>`);
+      t.push(`<span class="tag plain">${esc(i.tag || (i.source === 'my_trip' ? 'My trip' : 'Community'))}</span>`);
     } else {
       if (i.stage === 'confirmed') t.push('<span class="tag ok">Confirmed 1¢</span>');
       if (i.stage === 'hidden') t.push('<span class="tag likely">Likely penny · hidden price</span>');
@@ -434,11 +434,14 @@
       <p class="sub">Install: tap Install at the top, or in Chrome open the ⋮ menu and choose "Add to Home screen".</p>
       <button class="btn out danger" id="resetmarks">Reset my marks and run list</button>`, 'settings');
   }
+  function renewsText(cr) {
+    return (cr && cr.renews) ? ('renews ' + niceDate(cr.renews)) : 'renews unknown';
+  }
   function settingsNote(note, cr) {
     const raw = note || '';
     const usedUp = /apify credit/i.test(raw);
-    if (usedUp) return `<div><span>Scan credit</span><span>Free scan credit used up for this month; scans resume when it renews</span></div>`;
-    return `${raw ? `<div><span>Note</span><span>${esc(raw)}</span></div>` : ''}${cr && cr.used != null ? `<div><span>Scan credit</span><span>$${Number(cr.used).toFixed(2)} of $${Number(cr.cap || 5).toFixed(2)} used${cr.renews ? ', renews ' + niceDate(cr.renews) : ''}</span></div>` : ''}`;
+    if (usedUp) return `<div><span>Scan credit</span><span>Free scan credit used up; scans resume when it ${renewsText(cr)}</span></div>`;
+    return `${raw ? `<div><span>Note</span><span>${esc(raw)}</span></div>` : ''}${cr && cr.used != null ? `<div><span>Scan credit</span><span>$${Number(cr.used).toFixed(2)} of $${Number(cr.cap || 5).toFixed(2)} used, ${renewsText(cr)}</span></div>` : ''}`;
   }
   function openGuide() {
     showSheet(`<h2>How to use Penny Run</h2><ol class="guide">

@@ -376,18 +376,17 @@ def apify(method: str, path: str, params=None, body=None, token: str | None = No
 
 
 def month_usage(call=apify, day: str | None = None):
-    """(used, cap, days_left_in_cycle) for the Apify account."""
+    """(used, cap, days_left_in_cycle) for the Apify account.
+
+    days_left and the saved renews date come only from monthlyUsageCycle.endAt.
+    If endAt is missing they stay unset; we never guess the 1st of next month,
+    which is wrong for an anniversary billing cycle.
+    """
     lim = call("GET", "/users/me/limits")["data"]
     used = (lim.get("current") or {}).get("monthlyUsageUsd")
     cap = (lim.get("limits") or {}).get("maxMonthlyUsageUsd")
     end = ((lim.get("monthlyUsageCycle") or {}).get("endAt") or "")[:10]
-    left = None
-    if day:
-        if not end:
-            d = date.fromisoformat(day)
-            nxt = date(d.year + (d.month == 12), d.month % 12 + 1, 1)
-            end = nxt.isoformat()
-        left = max(1, _days(day, end))
+    left = max(1, _days(day, end)) if day and end else None
     month_usage.renews = end or None
     return (float(used) if used is not None else None), (float(cap) if cap is not None else None), left
 

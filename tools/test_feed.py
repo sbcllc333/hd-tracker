@@ -31,13 +31,17 @@ def row(pid, price, was, pct=None, store="6346", **kw):
 
 class FakeApify:
     """Answers the Apify REST calls feed.py makes."""
-    def __init__(self, by_kind, used=1.0, cap=5.0, fail=False):
-        self.by_kind, self.used, self.cap, self.fail, self.calls = by_kind, used, cap, fail, []
+    def __init__(self, by_kind, used=1.0, cap=5.0, fail=False, end_at=None):
+        self.by_kind, self.used, self.cap, self.fail, self.end_at, self.calls = by_kind, used, cap, fail, end_at, []
 
     def __call__(self, method, path, params=None, body=None):
         self.calls.append((method, path, params, body))
         if path == "/users/me/limits":
-            return {"data": {"current": {"monthlyUsageUsd": self.used}, "limits": {"maxMonthlyUsageUsd": self.cap}}}
+            cycle = {}
+            if self.end_at:
+                cycle["endAt"] = self.end_at
+            return {"data": {"current": {"monthlyUsageUsd": self.used}, "limits": {"maxMonthlyUsageUsd": self.cap},
+                             "monthlyUsageCycle": cycle}}
         if method == "POST":
             if self.fail:
                 raise RuntimeError("HTTP Error 402: Payment Required")
@@ -237,7 +241,7 @@ class BudgetTests(unittest.TestCase):
         fd = F.empty_feed()
         cfg = dict(CFG, feed={"stores_per_day": 3, "max_cost_per_store_usd": 0.2})
         # $4.30 used, budget $4.50, 8 days left: only one store today
-        fake = FakeApify({"category": [row("5", 0.5, 20.0)]}, used=4.2)
+        fake = FakeApify({"category": [row("5", 0.5, 20.0)]}, used=4.2, end_at="2026-12-01T00:00:00Z")
         F.update(fd, cfg, STORES, "2026-11-23", call=fake, sleep=lambda s: None, token="t")
         self.assertEqual(len([c for c in fake.calls if c[0] == "POST"]), 1)
 
@@ -246,6 +250,24 @@ class BudgetTests(unittest.TestCase):
             return {"data": {"current": {"monthlyUsageUsd": 2}, "limits": {"maxMonthlyUsageUsd": 5},
                              "monthlyUsageCycle": {"startAt": "2026-11-10T00:00:00Z", "endAt": "2026-12-10T00:00:00Z"}}}
         self.assertEqual(F.month_usage(call, "2026-11-23"), (2.0, 5.0, 17))
+        self.assertEqual(F.month_usage.renews, "2026-12-10")
+
+    def test_cycle_end_missing_is_unknown(self):
+        def call(m, p, *a):
+            return {"data": {"current": {"monthlyUsageUsd": 5.0}, "limits": {"maxMonthlyUsageUsd": 5},
+                             "monthlyUsageCycle": {"startAt": "2026-11-10T00:00:00Z"}}}
+        self.assertEqual(F.month_usage(call, "2026-11-23"), (5.0, 5.0, None))
+        self.assertIsNone(F.month_usage.renews)
+        def call2(m, p, *a):
+            return {"data": {"current": {"monthlyUsageUsd": 1.0}, "limits": {"maxMonthlyUsageUsd": 5}}}
+        self.assertEqual(F.month_usage(call2, "2026-11-23"), (1.0, 5.0, None))
+        self.assertIsNone(F.month_usage.renews)
+        # update must not invent the 1st of next month when endAt is missing
+        fd = F.empty_feed()
+        fake = FakeApify({"category": [row("5", 0.5, 20.0)]}, used=1.0)
+        F.update(fd, CFG, STORES, "2026-11-23", call=fake, sleep=lambda s: None, token="t", only=["6346"])
+        self.assertIsNone((fd.get("credit") or {}).get("renews"))
+        self.assertNotEqual((fd.get("credit") or {}).get("renews"), "2026-12-01")
 
 
 class BuildTests(unittest.TestCase):

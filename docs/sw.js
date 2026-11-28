@@ -1,5 +1,5 @@
 // Penny Run service worker: app shell from cache, data fresh from the network when possible.
-const VERSION = 'penny-run-v21';
+const VERSION = 'penny-run-v22';
 const SHELL = ['./', 'index.html', 'app.css?v=21', 'app.js?v=21', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/apple-touch-icon.png'];
 self.addEventListener('install', e => e.waitUntil(caches.open(VERSION).then(c => c.addAll(SHELL)).then(() => self.skipWaiting())));
 self.addEventListener('activate', e => e.waitUntil(
