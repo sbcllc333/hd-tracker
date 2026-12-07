@@ -45,8 +45,9 @@ DEFAULTS = {
     "actor": "s_actors~home-depot-scraper",
     "min_pct": 50,
     "max_age_days": 14,
-    # Paul (Dec 7, 2026): drop anything that has been listed in the app this many days or longer.
-    "drop_after_days": 10,
+    # Paul (Dec 7, 2026): a penny alert drops off the app once it has been an alert this many days.
+    # Ordinary clearance items are never dropped for age.
+    "alert_drop_days": 10,
     "stores_per_day": 8,
     "monthly_budget_usd": 18.0,
     "max_cost_per_store_usd": 0.1,
@@ -508,8 +509,8 @@ def update(feed: dict, cfg: dict, stores: list[dict], day: str, call=apify, slee
 # ---------- output ----------
 
 def deals_for_output(feed: dict, cfg: dict, stores: list[dict], day: str) -> tuple[list[dict], dict]:
-    """Every item from each store's latest real scan, except items first listed drop_after_days or more
-    ago (Paul's rule). Items not seen for max_age_days are flagged 'stale' so the app can show their date."""
+    """Every item from each store's latest real scan. Items not seen for max_age_days are flagged
+    'stale' so the app can show their date. Penny alerts are aged out later, in drop_old_alerts."""
     s = settings(cfg)
     ids = {x["id"] for x in stores if x.get("retailer", "homedepot") == "homedepot"}
     out = []
@@ -528,17 +529,11 @@ def deals_for_output(feed: dict, cfg: dict, stores: list[dict], day: str) -> tup
             d["gone_on"] = gone_on
         out.append(d)
 
-    drop = int(s.get("drop_after_days") or 0)
-
-    def too_old(it):                                   # listed in the app for drop_after_days or longer
-        since = it.get("first_seen") or it.get("last_seen")
-        return bool(drop > 0 and since and _days(since, day) >= drop)
-
     for it in feed["items"].values():
-        if it["store_id"] in ids and (it.get("pct") or 0) >= int(s["min_pct"]) and not too_old(it):
+        if it["store_id"] in ids and (it.get("pct") or 0) >= int(s["min_pct"]):
             emit(it)
     for it in (feed.get("gone") or {}).values():
-        if it["store_id"] in ids and not too_old(it):
+        if it["store_id"] in ids:
             emit(it, it.get("gone_on"))
     out.sort(key=lambda d: (-(d["pct"] or 0), d["price"] if d["price"] is not None else 1e9, d["store_id"]))
     per = {}
@@ -555,6 +550,32 @@ def deals_for_output(feed: dict, cfg: dict, stores: list[dict], day: str) -> tup
 def apply_penny(deals: list[dict]) -> None:
     for d in deals:
         d["stage"], d["penny_score"], d["why"] = penny_signals(d)
+
+
+def alert_since(d: dict) -> str | None:
+    """The day an item became a penny alert: the day it dropped off clearance ('hidden'), or the day
+    it reached its current price ('late', 'penny')."""
+    if d.get("stage") == "hidden":
+        return d.get("gone_on")
+    if d.get("stage") in ("late", "penny"):
+        hist = d.get("history") or []
+        return hist[-1][0] if hist else d.get("first_seen")
+    return None
+
+
+def drop_old_alerts(deals: list[dict], cfg: dict, day: str) -> list[dict]:
+    """Remove penny alerts that have been alerts for alert_drop_days or more (Paul's rule)."""
+    n = int(settings(cfg).get("alert_drop_days") or 0)
+    if n <= 0:
+        return deals
+    keep = []
+    for d in deals:
+        since = alert_since(d)
+        if since and _days(since, day) >= n:
+            continue
+        d["alert_since"] = since
+        keep.append(d)
+    return keep
 
 
 def cost_plan(cfg: dict, stores: list[dict], credit: dict | None = None) -> dict:
