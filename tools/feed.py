@@ -45,6 +45,8 @@ DEFAULTS = {
     "actor": "s_actors~home-depot-scraper",
     "min_pct": 50,
     "max_age_days": 14,
+    # Paul (Dec 7, 2026): drop anything that has been listed in the app this many days or longer.
+    "drop_after_days": 10,
     "stores_per_day": 8,
     "monthly_budget_usd": 18.0,
     "max_cost_per_store_usd": 0.1,
@@ -506,8 +508,8 @@ def update(feed: dict, cfg: dict, stores: list[dict], day: str, call=apify, slee
 # ---------- output ----------
 
 def deals_for_output(feed: dict, cfg: dict, stores: list[dict], day: str) -> tuple[list[dict], dict]:
-    """Every item from each store's latest real scan. Old scans are never hidden (an empty app looks
-    broken); items older than max_age_days are flagged 'stale' so the app can show their date."""
+    """Every item from each store's latest real scan, except items first listed drop_after_days or more
+    ago (Paul's rule). Items not seen for max_age_days are flagged 'stale' so the app can show their date."""
     s = settings(cfg)
     ids = {x["id"] for x in stores if x.get("retailer", "homedepot") == "homedepot"}
     out = []
@@ -526,11 +528,17 @@ def deals_for_output(feed: dict, cfg: dict, stores: list[dict], day: str) -> tup
             d["gone_on"] = gone_on
         out.append(d)
 
+    drop = int(s.get("drop_after_days") or 0)
+
+    def too_old(it):                                   # listed in the app for drop_after_days or longer
+        since = it.get("first_seen") or it.get("last_seen")
+        return bool(drop > 0 and since and _days(since, day) >= drop)
+
     for it in feed["items"].values():
-        if it["store_id"] in ids and (it.get("pct") or 0) >= int(s["min_pct"]):
+        if it["store_id"] in ids and (it.get("pct") or 0) >= int(s["min_pct"]) and not too_old(it):
             emit(it)
     for it in (feed.get("gone") or {}).values():
-        if it["store_id"] in ids:
+        if it["store_id"] in ids and not too_old(it):
             emit(it, it.get("gone_on"))
     out.sort(key=lambda d: (-(d["pct"] or 0), d["price"] if d["price"] is not None else 1e9, d["store_id"]))
     per = {}

@@ -259,6 +259,10 @@
         ${S.q ? '<button class="clearq" id="clearq" aria-label="Clear search">×</button>' : ''}</div>`;
   }
 
+  // Penny alerts (dropped off clearance, late clearance, confirmed): the last price and shelf count we saw.
+  const isAlert = d => ['hidden', 'late', 'confirmed'].includes(d.stage) || !!d.gone_on;
+  const qtyText = q => q > 0 ? q + ' in stock' : q === 0 ? '0 in stock' : 'stock unknown';
+  const lastKnown = d => 'Last known: ' + (money(d.price) || 'no price') + ' · ' + qtyText(d.qty) + ' · ' + niceDate(d.last_seen);
   const stockLine = d => d.qty > 0 ? d.qty + ' in stock online' : d.qty === 0 ? 'likely sold out (0 online)' : '';
   function tagsFor(i) {
     const t = [];
@@ -288,7 +292,8 @@
     const where = at.length > 1 ? 'at ' + at.length + ' stores: ' + at.map(x => storeName(x.store_id)).join(', ') : storeName(i.store_id);
     const prices = [...new Set(at.map(x => x.price))];
     const seen = (i.gone_on ? 'gone ' + niceDate(i.gone_on) + ', last seen ' : 'seen ') + niceDate(i.last_seen);
-    const stock = i.gone_on ? '' : stockLine(i);
+    const stock = isAlert(i) ? '' : stockLine(i);
+    const known = isAlert(i) ? at.map(d => (at.length > 1 ? storeName(d.store_id) + ': ' : '') + lastKnown(d)).join('\n') : '';
     const why = i.why && i.why.length && i.stage !== '' && i.stage !== 'weak' ? i.why.filter(w => !/^0 in stock/.test(w)).join(' · ') : '';
     const ids = [i.sku ? 'SKU <b>' + esc(i.sku) + '</b>' : '', i.upc ? 'UPC ' + esc(i.upc) : ''].filter(Boolean).join(' · ');
     return `<button class="card deal ${i.stage ? 'st-' + i.stage : ''}" data-item="${esc(i.id)}">
@@ -297,6 +302,7 @@
       ${ids ? `<div class="meta ids">${ids}</div>` : ''}
       <div class="meta dim">${esc(where)} · ${esc(seen)}</div>
       ${stock ? `<div class="meta dim stock">${esc(stock)}</div>` : ''}
+      ${known ? `<div class="lastknown">${esc(known).replace(/\n/g, '<br>')}</div>` : ''}
       ${why ? `<div class="why">${esc(why)}</div>` : ''}
       <div class="tags">${tagsFor(i)}</div></button>`;
   }
@@ -453,11 +459,12 @@
       <div class="big"><span class="price">${money(i.price) || '—'}</span>${i.was ? `<span class="was">${money(i.was)}</span>` : ''}${i.pct ? `<span class="pct">${i.pct}% off</span>` : ''}</div>
       <div class="asof big2">Price as of ${esc(niceDate(i.last_seen))} (${esc(ago(i.last_seen))})</div>
       <div class="tags">${tagsFor(i)}</div>
+      ${isAlert(i) ? `<div class="lastknown big"><b>Last known before the alert</b>${at.map(d => `<div>${esc(storeName(d.store_id))}: <b>${esc(money(d.price) || 'no price')}</b> · ${esc(qtyText(d.qty))} · ${esc(niceDate(d.last_seen))}${d.gone_on ? ' · dropped off ' + esc(niceDate(d.gone_on)) : ''}</div>`).join('')}</div>` : ''}
       ${i.why && i.why.length ? `<ul class="whylist">${i.why.map(w => `<li>${esc(w)}</li>`).join('')}</ul>` : ''}
       ${i.stage === 'confirmed' ? '' : `<div class="notice"><b>Not a confirmed penny.</b> This is Home Depot's online store price from the last scan; pennies only show at the register. Scan the box, not the shelf tag. The store may refuse; be polite.</div>`}
       <div class="ids">${box('SKU', i.sku)}${box('UPC', i.upc)}</div>
       <div class="sec"><h2>At your stores</h2><span>${at.length}</span></div>
-      <div class="atlist">${at.map(d => `<div class="atrow"><div class="atmain"><div class="athead"><b>${esc(storeName(d.store_id))}</b><button class="chip ${S.run[d.id] ? 'on' : ''}" data-run="${esc(d.id)}" data-keep="1">${S.run[d.id] ? 'On run' : '+ Run'}</button></div><span class="atprice">${money(d.price)}${d.pct ? ' · ' + d.pct + '% off' : ''}</span><small>${esc([d.gone_on ? 'dropped off ' + niceDate(d.gone_on) : 'seen ' + niceDate(d.last_seen), d.gone_on ? '' : stockLine(d)].filter(Boolean).join(' · '))}</small></div></div>`).join('')}</div>
+      <div class="atlist">${at.map(d => `<div class="atrow"><div class="atmain"><div class="athead"><b>${esc(storeName(d.store_id))}</b><button class="chip ${S.run[d.id] ? 'on' : ''}" data-run="${esc(d.id)}" data-keep="1">${S.run[d.id] ? 'On run' : '+ Run'}</button></div><span class="atprice">${money(d.price)}${d.pct ? ' · ' + d.pct + '% off' : ''}</span><small>${esc([d.gone_on ? 'dropped off ' + niceDate(d.gone_on) + ', last seen ' + niceDate(d.last_seen) : 'seen ' + niceDate(d.last_seen), d.gone_on ? qtyText(d.qty) + ' at last scan' : stockLine(d)].filter(Boolean).join(' · '))}</small></div></div>`).join('')}</div>
       <div class="two">${i.link ? `<a class="btn out" href="${esc(i.link)}" target="_blank" rel="noopener">Home Depot page</a>` : '<span></span>'}<a class="btn out" href="${PENNY_LIST}" target="_blank" rel="noopener">Penny list</a></div>
       <div class="two"><button class="btn out" data-share="${esc(i.id)}">Share</button><button class="btn out" data-copyline="${esc(i.id)}">Copy line</button></div>
       <div class="hist">${[['Brand', i.brand], ['Model', i.model], ['Department', [i.group, i.dept].filter(Boolean).join(' · ')], ['First seen 50%+ off', niceDate(i.first_seen)], ['Price history', hist]].filter(r => r[1]).map(r => `<div><span>${esc(r[0])}</span><span>${esc(r[1])}</span></div>`).join('')}</div>`, 'item=' + id);
@@ -583,7 +590,7 @@
   }
   function copyLine(i) {
     const line = i.kind === 'deal'
-      ? `${i.title} | SKU ${i.sku || '-'} | UPC ${i.upc || '-'} | ${money(i.price)} (${i.pct || 0}% off) as of ${i.last_seen} | ${(i.at || [i]).map(x => storeName(x.store_id)).join(', ')}`
+      ? `${i.title} | SKU ${i.sku || '-'} | UPC ${i.upc || '-'} | ${money(i.price)} (${i.pct || 0}% off), ${qtyText(i.qty)}, as of ${i.last_seen} | ${(i.at || [i]).map(x => storeName(x.store_id)).join(', ')}`
       : JSON.stringify(toLead(i));
     if (navigator.clipboard) navigator.clipboard.writeText(line).then(() => toast('Copied'), () => toast('Copy failed'));
     else toast(line);

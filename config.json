@@ -20,7 +20,8 @@
       "storage"
     ],
     "per_search": 480,
-    "per_category": 300
+    "per_category": 300,
+    "drop_after_days": 10
   },
   "stores": [
     {

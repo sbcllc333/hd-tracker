@@ -142,7 +142,8 @@ class LedgerTests(unittest.TestCase):
         F.merge_scan(fd, "6346", [F.parse_row(row("1", 4.0, 10.0), "6346")], "2026-11-17", "t")
         F.merge_scan(fd, "6974", [F.parse_row(row("2", 4.0, 10.0, store="6974"), "6974")], "2026-11-16", "t")
         stores = STORES + [{"id": "6974", "name": "Jax Beach", "short": "Jax Beach", "retailer": "homedepot"}]
-        deals, meta = F.deals_for_output(fd, CFG, stores, "2026-12-03")    # clock set to Dec 3
+        keep_all = dict(CFG, feed=dict(CFG.get("feed", {}), drop_after_days=0))   # the 10-day drop is off here
+        deals, meta = F.deals_for_output(fd, keep_all, stores, "2026-12-03")    # clock set to Dec 3
         self.assertEqual(sorted(d["store_id"] for d in deals), ["6346", "6974"])
         self.assertTrue(all(d["stale"] for d in deals))
         self.assertEqual(next(d for d in deals if d["store_id"] == "6346")["age"], 16)
@@ -183,6 +184,15 @@ class LedgerTests(unittest.TestCase):
         self.assertEqual(fd["scans"]["6346"]["date"], "2026-11-17")
         self.assertEqual(F.seed_from_old_ledger(fd, tmp), 0)   # only once
 
+    def test_items_listed_10_days_drop_off(self):
+        fd = F.empty_feed()
+        F.merge_scan(fd, "6346", [F.parse_row(row("1", 1.0, 10.0), "6346")], "2026-11-27", "t")
+        F.merge_scan(fd, "6346", [F.parse_row(row("1", 1.0, 10.0), "6346"),
+                                  F.parse_row(row("2", 1.0, 10.0), "6346")], "2026-12-06", "t")
+        cfg = dict(CFG, feed=dict(CFG.get("feed", {}), drop_after_days=10))
+        deals, _ = F.deals_for_output(fd, cfg, STORES, "2026-12-07")
+        self.assertEqual([d["pid"] for d in deals], ["2"])    # item 1 first listed Nov 27: 10 days, dropped
+
     def test_output_filters_and_ranks(self):
         fd = F.empty_feed()
         items = [F.parse_row(row("1", 4.0, 10.0), "6346"), F.parse_row(row("2", 0.03, 10.0), "6346"),
@@ -190,7 +200,8 @@ class LedgerTests(unittest.TestCase):
         F.merge_scan(fd, "6346", items, "2026-11-20", "t")
         old = F.parse_row(row("9", 1.0, 10.0, store="0275"), "0275")
         F.merge_scan(fd, "0275", [old], "2026-11-01", "t")
-        deals, meta = F.deals_for_output(fd, CFG, STORES, "2026-11-23")
+        keep_all = dict(CFG, feed=dict(CFG.get("feed", {}), drop_after_days=0))
+        deals, meta = F.deals_for_output(fd, keep_all, STORES, "2026-11-23")
         self.assertEqual([d["pid"] for d in deals], ["2", "9", "1"])   # 20% off dropped; old scan kept, flagged stale
         self.assertTrue(deals[1]["stale"])
         F.apply_penny(deals)

@@ -246,3 +246,6 @@ main .sec,main .oneline,main .notice,main .empty,main .tip{margin-right:72px}
 .searchwrap:has(#clearq) .search{padding-right:48px}
 #emptyadd{display:inline-flex;align-items:center;min-height:44px;padding:0 8px;vertical-align:middle}
 .sheet.guide{padding-bottom:calc(36px + env(safe-area-inset-bottom));max-height:calc(100dvh - 8px)}
+
+.lastknown{margin-top:6px;padding:8px 10px;border-radius:12px;background:var(--warnbg,#FEF0C7);color:var(--warn,#93370D);font-size:15px;font-weight:600;line-height:1.35}
+.lastknown.big{margin:12px 0;font-size:16px}.lastknown.big>b{display:block;margin-bottom:4px}.lastknown.big div{font-weight:500}
