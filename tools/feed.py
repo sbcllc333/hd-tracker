@@ -58,6 +58,10 @@ DEFAULTS = {
     "keywords": ["tools", "garden", "electrical", "lighting", "plumbing", "appliances", "storage"],
     "per_search": 480,
     "per_category": 744,
+    # Home Depot refuses the scraper for stretches of time (Dec 7-8, 2026). Failed stores get
+    # this many more passes, with a wait before each. A refused run costs about $0.002.
+    "retry_passes": 2,
+    "retry_wait_min": 10,
 }
 
 
@@ -406,7 +410,8 @@ def apify_run(s: dict, store: dict, body_extra: dict, cap_usd: float, call=apify
         sleep(12)
         run = call("GET", f"/actor-runs/{run['id']}")["data"]
     if run.get("status") != "SUCCEEDED":
-        raise RuntimeError(f"Apify run ended as {run.get('status')}")
+        why = str(run.get("statusMessage") or "")[:110]
+        raise RuntimeError(f"Apify run ended as {run.get('status')}" + (f": {why}" if why else ""))
     rows = call("GET", f"/datasets/{run['defaultDatasetId']}/items", {"limit": 10000, "clean": "true"})
     return rows, float(run.get("usageTotalUsd") or 0)
 
@@ -459,45 +464,59 @@ def update(feed: dict, cfg: dict, stores: list[dict], day: str, call=apify, slee
         allowance = max(per_store, (budget - used) / days_left)
     targets = [x for x in stores if x["id"] in only] if only else pick_stores(feed, stores, int(s["stores_per_day"]))
     notes, ok, spent, failed = [], True, 0.0, []
-    for store in targets:
-        if used is not None and used + per_store > budget:
-            renews = (feed.get("credit") or {}).get("renews")
-            included = f" Included usage ${float(cap):.2f}." if cap is not None else ""
-            notes.append(f"Scan budget ${budget:.2f} is used up"
-                         + (f" (renews {renews})" if renews else "")
-                         + f".{included} Store prices stay on each store's last scan.")
-            ok = False
+    pending, passes, stop = list(targets), 1 + max(0, int(s.get("retry_passes") or 0)), False
+    for pass_no in range(passes):
+        if not pending or stop:
             break
-        if allowance is not None and not only and spent and spent + per_store > allowance:
-            break                                   # today's share of the free credit is spent
-        try:
-            items, cost, how, complete = scan_store(s, store, call, sleep)
-            if not items and not how:
-                raise RuntimeError("no search set up")
-            spent += cost
-            res = merge_scan(feed, store["id"], items, day, "Home Depot store data via Apify", cost, complete)
-            if used is not None:
-                used += cost
-            line = f"{res['kept']} items {s['min_pct']}%+ off ({res['new']} new, {res['dropped']} gone) from {how}, ${cost:.3f}"
-            feed["log"].append({"date": day, "store": store.get("short") or store["name"], "items": res["kept"],
-                                "note": line, "source": "Apify"})
-            print(f"  {store['name']}: {line}")
-        except Exception as e:  # noqa: BLE001
-            msg = str(e)[:160]
-            short = store.get("short") or store["name"]
-            last = (feed.get("scans") or {}).get(store["id"]) or {}
-            last_day = last.get("date") or ""
-            feed["log"].append({"date": day, "store": short, "items": 0,
-                                "note": "Scan failed: " + msg, "source": "Apify"})
-            if last_day == day:
-                notes.append(f"{short}: a later retry failed; keeping today's scan.")
-                print(f"  {store['name']}: retry failed ({msg}); keeping today's scan")
-            else:
+        if pass_no:
+            wait = float(s.get("retry_wait_min") or 0)
+            print(f"Retry pass {pass_no}: {len(pending)} store(s) after a {wait:g} min wait")
+            sleep(wait * 60)
+        this_pass, pending, failed, fail_notes = pending, [], [], []
+        for store in this_pass:
+            if used is not None and used + per_store > budget:
+                renews = (feed.get("credit") or {}).get("renews")
+                included = f" Included usage ${float(cap):.2f}." if cap is not None else ""
+                notes.append(f"Scan budget ${budget:.2f} is used up"
+                             + (f" (renews {renews})" if renews else "")
+                             + f".{included} Store prices stay on each store's last scan.")
                 ok = False
-                when = f" (last scan {last_day})" if last_day else ""
-                notes.append(f"{short} scan failed today; showing its last scan{when}.")
-                failed.append({"id": store["id"], "short": short, "last_scan": last_day or None, "reason": msg})
-                print(f"  {store['name']}: scan failed: {msg}")
+                stop = True
+                break
+            if allowance is not None and not only and spent and spent + per_store > allowance:
+                stop = True
+                break                                   # today's share of the free credit is spent
+            try:
+                items, cost, how, complete = scan_store(s, store, call, sleep)
+                if not items and not how:
+                    raise RuntimeError("no search set up")
+                spent += cost
+                res = merge_scan(feed, store["id"], items, day, "Home Depot store data via Apify", cost, complete)
+                if used is not None:
+                    used += cost
+                line = f"{res['kept']} items {s['min_pct']}%+ off ({res['new']} new, {res['dropped']} gone) from {how}, ${cost:.3f}"
+                feed["log"].append({"date": day, "store": store.get("short") or store["name"], "items": res["kept"],
+                                    "note": line, "source": "Apify"})
+                print(f"  {store['name']}: {line}")
+            except Exception as e:  # noqa: BLE001
+                msg = str(e)[:160]
+                short = store.get("short") or store["name"]
+                last = (feed.get("scans") or {}).get(store["id"]) or {}
+                last_day = last.get("date") or ""
+                feed["log"].append({"date": day, "store": short, "items": 0,
+                                    "note": "Scan failed: " + msg, "source": "Apify"})
+                if last_day == day:
+                    notes.append(f"{short}: a later retry failed; keeping today's scan.")
+                    print(f"  {store['name']}: retry failed ({msg}); keeping today's scan")
+                else:
+                    when = f" (last scan {last_day})" if last_day else ""
+                    fail_notes.append(f"{short} scan failed today; showing its last scan{when}.")
+                    failed.append({"id": store["id"], "short": short, "last_scan": last_day or None, "reason": msg})
+                    pending.append(store)
+                    print(f"  {store['name']}: scan failed: {msg}")
+    if failed:
+        ok = False
+        notes.extend(fail_notes)
     if feed.get("credit") is not None and used is not None:
         feed["credit"]["used"] = round(used, 3)
     out = {"ok": ok, "note": " ".join(notes)}

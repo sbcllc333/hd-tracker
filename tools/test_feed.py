@@ -15,7 +15,7 @@ CFG = {"stores": [
     {"id": "0275", "name": "Orange Park (Wells Rd)", "short": "Orange Park", "zip": "32073", "retailer": "homedepot"},
     {"id": "6346", "name": "Lane Ave / Normandy", "short": "Normandy", "zip": "32205", "retailer": "homedepot"},
     {"id": "6864", "name": "Lake City", "short": "Lake City", "zip": "32025", "retailer": "homedepot"},
-], "walmart_enabled": False}
+], "walmart_enabled": False, "feed": {"retry_passes": 0}}
 STORES = CFG["stores"]
 
 
@@ -305,6 +305,38 @@ class UpdateTests(unittest.TestCase):
         self.assertEqual(st2["failed"][0]["last_scan"], "2026-11-17")
         self.assertIn("Orange Park scan failed today", st2["note"])
         self.assertNotIn("showing its last scan", st1["note"] if st1["note"] else "x" )
+
+
+class RetryTests(unittest.TestCase):
+    def test_refused_store_is_retried_after_a_wait_and_then_counts(self):
+        fd = F.empty_feed()
+        class FlakyOnce(FakeApify):
+            tries = 0
+            def __call__(self, method, path, params=None, body=None):
+                if method == "POST" and body and body.get("categoryUrls"):
+                    FlakyOnce.tries += 1
+                    if FlakyOnce.tries == 1:
+                        self.calls.append((method, path, params, body))
+                        raise RuntimeError("Apify run ended as FAILED: Home Depot is refusing requests right now")
+                return super().__call__(method, path, params, body)
+        waits = []
+        cfg = dict(CFG, feed={"retry_passes": 2, "retry_wait_min": 10})
+        fake = FlakyOnce({"category": [row("9", 1.0, 10.0)]})
+        st = F.update(fd, cfg, STORES, "2026-12-08", call=fake, sleep=waits.append, token="t", only=["6346"])
+        self.assertTrue(st["ok"])
+        self.assertNotIn("failed", st)
+        self.assertIn(600, waits)
+        self.assertEqual(fd["scans"]["6346"]["date"], "2026-12-08")
+
+    def test_store_still_refused_after_all_passes_is_reported_once(self):
+        fd = F.empty_feed()
+        waits = []
+        cfg = dict(CFG, feed={"retry_passes": 2, "retry_wait_min": 10})
+        st = F.update(fd, cfg, STORES, "2026-12-08", call=FakeApify({}, fail=True), sleep=waits.append, token="t", only=["6346"])
+        self.assertFalse(st["ok"])
+        self.assertEqual([f["id"] for f in st["failed"]], ["6346"])
+        self.assertEqual(st["note"].count("Normandy scan failed today"), 1)
+        self.assertEqual(waits.count(600), 2)
 
 
 class BudgetTests(unittest.TestCase):
