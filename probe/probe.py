@@ -56,3 +56,11 @@ if mode in ("all", "store"):
 if mode in ("all", "current"):
     show("current: keywords", run(cur, dict(base, keywords=["tools"], maxProductsPerSearch=40)))
     show("current: category (no clearance filter)", run(cur, dict(base, categoryUrls=["https://www.homedepot.com/b/Tools/N-5yc1vZc1xy"], maxProductsPerSearch=40, onlyClearance=False, minDiscountPercent=0)))
+
+if mode == "links":
+    def t(name, extra, cap=0.1):
+        show(name, run(cur, dict(base, **extra), cap=cap))
+    t("old clearance link", {"categoryUrls": ["https://www.homedepot.com/b/N-5yc1vZbwo6v"], "maxProductsPerSearch": 60})
+    t("tools+clearance combo", {"categoryUrls": ["https://www.homedepot.com/b/Tools/N-5yc1vZc1xyZbwo6v"], "maxProductsPerSearch": 60})
+    t("tools category, clearance filter", {"categoryUrls": ["https://www.homedepot.com/b/Tools/N-5yc1vZc1xy"], "maxProductsPerSearch": 300})
+    t("keywords no filter", {"keywords": ["clearance tools"], "maxProductsPerSearch": 30, "onlyClearance": False, "minDiscountPercent": 0}, cap=0.05)
